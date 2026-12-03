@@ -8,6 +8,9 @@
   <title>Luz Diária — Checks, Anotações & Leitura Bíblica (PWA)</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -497,6 +500,15 @@
         </div>
 
         <div id="auth-login-box" class="space-y-2.5">
+          <button id="btn-auth-google" class="w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-white dark:bg-stone-900 border border-sand-200 dark:border-stone-700 hover:bg-sand-100 dark:hover:bg-stone-800 transition-colors flex items-center justify-center gap-2 shadow-sm">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.9-2.1-6.9-5H1.1v3.1C3.1 21.3 7.2 24 12 24z"/><path fill="#FBBC05" d="M5.1 14.3c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3V6.6H1.1C.4 8.2 0 10.1 0 12s.4 3.8 1.1 5.4l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.6l4 3.1c1-2.9 3.7-4.9 6.9-4.9z"/></svg>
+            <span>Entrar com Google</span>
+          </button>
+          <div class="relative flex items-center py-0.5">
+            <div class="flex-grow border-t border-sand-200 dark:border-stone-700"></div>
+            <span class="px-2 text-[10px] uppercase text-stone-400">ou com e-mail</span>
+            <div class="flex-grow border-t border-sand-200 dark:border-stone-700"></div>
+          </div>
           <input id="login-email-input" type="email" placeholder="Seu e-mail" class="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-stone-900 border border-sand-200 dark:border-stone-700 text-sm" />
           <input id="login-pass-input" type="password" placeholder="Sua senha (mín. 6 caracteres)" class="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-stone-900 border border-sand-200 dark:border-stone-700 text-sm" />
           <div class="flex flex-wrap gap-2 pt-0.5">
@@ -1631,13 +1643,82 @@ service cloud.firestore {
   }
 }`;
 
+    const FIREBASE_CONFIG = {
+      apiKey: 'AIzaSyC06gVkeMtBAfJ9OYEHn7x2W7l6a2XRycI',
+      authDomain: 'devocional-eb9e6.firebaseapp.com',
+      projectId: 'devocional-eb9e6',
+      storageBucket: 'devocional-eb9e6.firebasestorage.app',
+      messagingSenderId: '166056828826',
+      appId: '1:166056828826:web:11c28c7927097074922423'
+    };
+
+    let fbAuth = null;
+    let fbDb = null;
+    try {
+      if (window.firebase && window.firebase.apps) {
+        if (!window.firebase.apps.length) {
+          window.firebase.initializeApp(FIREBASE_CONFIG);
+        }
+        fbAuth = window.firebase.auth();
+        fbDb = window.firebase.firestore();
+      }
+    } catch (e) {
+      // Fallback local se SDK não carregar offline
+    }
+
     function isAdminUser() {
       if (!state.currentUser || !state.adminEmail) return false;
-      return state.currentUser.email.toLowerCase() === state.adminEmail.toLowerCase();
+      return (state.currentUser.email || '').toLowerCase() === state.adminEmail.toLowerCase();
+    }
+
+    async function updatePresenceInFirestore(user, isOnline) {
+      if (!fbDb || !user || !user.uid) return;
+      try {
+        await fbDb.collection('presence').doc(user.uid).set({
+          email: user.email || '',
+          online: Boolean(isOnline),
+          lastSeen: new Date().toISOString()
+        }, { merge: true });
+      } catch (e) {
+        // Ignorar se regras ainda estiverem propagando
+      }
+    }
+
+    async function loadAdminPresenceList() {
+      const listEl = document.getElementById('admin-presence-list');
+      let records = [];
+      if (fbDb && fbAuth && fbAuth.currentUser) {
+        try {
+          const snap = await fbDb.collection('presence').get();
+          snap.forEach(doc => records.push(doc.data()));
+        } catch (e) {
+          records = state.presenceDemo || [];
+        }
+      } else {
+        records = state.presenceDemo || [];
+      }
+
+      if (records.length === 0 && state.currentUser) {
+        records = [{ email: state.currentUser.email, online: true, lastSeen: new Date().toISOString() }];
+      }
+
+      records.sort((a, b) => (b.online === a.online ? (b.lastSeen || '').localeCompare(a.lastSeen || '') : b.online ? 1 : -1));
+
+      listEl.innerHTML = records.map(u => `
+        <div class="py-2.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0 ${u.online ? 'bg-emerald-500' : 'bg-stone-400'}"></span>
+            <span class="text-xs font-medium truncate">${u.email || 'Usuário'}</span>
+          </div>
+          <span class="text-[11px] text-stone-500 dark:text-stone-400 shrink-0">
+            ${u.online ? 'Online agora' : `Visto em ${new Date(u.lastSeen).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
+          </span>
+        </div>
+      `).join('');
     }
 
     function renderAuthPresenceUI() {
-      document.getElementById('admin-email-input').value = state.adminEmail || '';
+      document.getElementById('admin-email-input').value = state.adminEmail || 'gabisantiagods3677@gmail.com';
 
       const badge = document.getElementById('auth-status-badge');
       const loginBox = document.getElementById('auth-login-box');
@@ -1662,26 +1743,30 @@ service cloud.firestore {
 
       if (isAdminUser()) {
         adminPanel.classList.remove('hidden');
-        const listEl = document.getElementById('admin-presence-list');
-        const records = (state.presenceDemo && state.presenceDemo.length > 0)
-          ? state.presenceDemo
-          : [{ email: state.currentUser.email, online: true, lastSeen: new Date().toISOString() }];
-
-        listEl.innerHTML = records.map(u => `
-          <div class="py-2.5 flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="w-2 h-2 rounded-full shrink-0 ${u.online ? 'bg-emerald-500' : 'bg-stone-400'}"></span>
-              <span class="text-xs font-medium truncate">${u.email}</span>
-            </div>
-            <span class="text-[11px] text-stone-500 dark:text-stone-400 shrink-0">
-              ${u.online ? 'Online agora' : `Visto em ${new Date(u.lastSeen).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
-            </span>
-          </div>
-        `).join('');
+        loadAdminPresenceList();
       } else {
         adminPanel.classList.add('hidden');
       }
       lucide.createIcons();
+    }
+
+    if (fbAuth) {
+      fbAuth.onAuthStateChanged((user) => {
+        if (user) {
+          state.currentUser = { email: user.email, uid: user.uid };
+          updatePresenceInFirestore(user, true);
+        } else if (state.currentUser && !String(state.currentUser.uid || '').startsWith('local-')) {
+          state.currentUser = null;
+        }
+        saveState();
+        renderAuthPresenceUI();
+      });
+
+      window.addEventListener('beforeunload', () => {
+        if (fbAuth.currentUser) {
+          updatePresenceInFirestore(fbAuth.currentUser, false);
+        }
+      });
     }
 
     document.getElementById('admin-email-input').addEventListener('input', (e) => {
@@ -1691,7 +1776,7 @@ service cloud.firestore {
     });
 
     document.getElementById('btn-copy-rules').addEventListener('click', async () => {
-      const adminMail = document.getElementById('admin-email-input').value.trim() || 'admin@exemplo.com';
+      const adminMail = document.getElementById('admin-email-input').value.trim() || 'gabisantiagods3677@gmail.com';
       const rules = FIRESTORE_RULES_SNIPPET.replace('SEU_EMAIL_ADMIN_AQUI', adminMail);
       try {
         await navigator.clipboard.writeText(rules);
@@ -1706,6 +1791,28 @@ service cloud.firestore {
       showToast('Regras do Firestore copiadas!');
     });
 
+    document.getElementById('btn-auth-google').addEventListener('click', async () => {
+      if (!fbAuth || !window.firebase?.auth?.GoogleAuthProvider) {
+        showToast('Abra no site publicado (GitHub Pages) para entrar com Google.');
+        return;
+      }
+      try {
+        const provider = new window.firebase.auth.GoogleAuthProvider();
+        const result = await fbAuth.signInWithPopup(provider);
+        const user = result.user;
+        state.currentUser = { email: user.email, uid: user.uid };
+        await updatePresenceInFirestore(user, true);
+        saveState();
+        renderAuthPresenceUI();
+        showToast('Conectado com Google!');
+      } catch (err) {
+        const msg = err?.code === 'auth/operation-not-allowed'
+          ? 'Ative o provedor Google em Authentication → Sign-in method no Firebase.'
+          : (err?.message || 'Não foi possível entrar com Google.');
+        showToast(msg);
+      }
+    });
+
     async function handleAuthAction(isRegister) {
       const email = document.getElementById('login-email-input').value.trim();
       const pass = document.getElementById('login-pass-input').value;
@@ -1713,26 +1820,29 @@ service cloud.firestore {
         showToast('Informe um e-mail válido e senha (mín. 6 caracteres).');
         return;
       }
-      const apiKey = state.firebaseApiKey || 'AIzaSyC06gVkeMtBAfJ9OYEHn7x2W7l6a2XRycI';
-      if (apiKey) {
+      if (fbAuth) {
         try {
-          const endpoint = isRegister ? 'accounts:signUp' : 'accounts:signInWithPassword';
-          const res = await fetch(`https://identitytoolkit.googleapis.com/v1/${endpoint}?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password: pass, returnSecureToken: true })
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data?.error?.message || 'Erro de autenticação');
-          state.currentUser = { email: data.email, uid: data.localId };
-          showToast(isRegister ? 'Conta criada no Firebase!' : 'Login realizado no Firebase!');
+          const cred = isRegister
+            ? await fbAuth.createUserWithEmailAndPassword(email, pass)
+            : await fbAuth.signInWithEmailAndPassword(email, pass);
+          state.currentUser = { email: cred.user.email, uid: cred.user.uid };
+          await updatePresenceInFirestore(cred.user, true);
+          showToast(isRegister ? 'Conta criada com sucesso!' : 'Login realizado!');
         } catch (err) {
-          showToast('Erro Firebase Auth: ' + err.message);
+          let msg = err?.message || 'Erro ao autenticar.';
+          if (err?.code === 'auth/operation-not-allowed') {
+            msg = 'Ative E-mail/Senha em Authentication → Sign-in method no Firebase.';
+          } else if (err?.code === 'auth/email-already-in-use') {
+            msg = 'Este e-mail já possui conta. Clique em Entrar.';
+          } else if (err?.code === 'auth/invalid-credential' || err?.code === 'auth/wrong-password') {
+            msg = 'E-mail ou senha incorretos.';
+          }
+          showToast(msg);
           return;
         }
       } else {
         state.currentUser = { email, uid: 'local-' + btoa(email).slice(0, 8) };
-        showToast(isRegister ? 'Conta criada (modo teste local).' : 'Conectado (modo teste local).');
+        showToast(isRegister ? 'Conta criada (modo local).' : 'Conectado (modo local).');
       }
 
       const existing = (state.presenceDemo || []).filter(u => u.email !== email);
@@ -1744,7 +1854,11 @@ service cloud.firestore {
     document.getElementById('btn-auth-login').addEventListener('click', () => handleAuthAction(false));
     document.getElementById('btn-auth-register').addEventListener('click', () => handleAuthAction(true));
 
-    document.getElementById('btn-auth-logout').addEventListener('click', () => {
+    document.getElementById('btn-auth-logout').addEventListener('click', async () => {
+      if (fbAuth && fbAuth.currentUser) {
+        await updatePresenceInFirestore(fbAuth.currentUser, false);
+        await fbAuth.signOut().catch(() => {});
+      }
       if (state.currentUser) {
         state.presenceDemo = (state.presenceDemo || []).map(u =>
           u.email === state.currentUser.email ? { ...u, online: false, lastSeen: new Date().toISOString() } : u
@@ -1757,7 +1871,7 @@ service cloud.firestore {
     });
 
     document.getElementById('btn-refresh-presence').addEventListener('click', () => {
-      renderAuthPresenceUI();
+      loadAdminPresenceList();
       showToast('Lista de presença atualizada.');
     });
 
@@ -2007,49 +2121,45 @@ service cloud.firestore {
     });
 
     document.getElementById('btn-firebase-push').addEventListener('click', async () => {
-      const projectId = state.firebaseProjectId || 'devocional-eb9e6';
+      if (!fbDb || !fbAuth || !fbAuth.currentUser) {
+        showToast('Entre na sua conta primeiro em Minha Conta para salvar na nuvem.');
+        return;
+      }
       try {
-        const encrypted = await encryptBackup(state, state.syncKey);
-        const docId = encodeURIComponent(state.currentUser?.uid || state.syncKey);
-        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/backups/${docId}`;
-        const res = await fetch(url, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: {
-              payload: { stringValue: encrypted },
-              updatedAt: { stringValue: new Date().toISOString() }
-            }
-          })
+        const uid = fbAuth.currentUser.uid;
+        await fbDb.collection('backups').doc(uid).set({
+          data: JSON.stringify(state),
+          updatedAt: new Date().toISOString()
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
         state.lastBackupAt = new Date().toISOString();
         saveState();
         renderBackupModalMeta();
         showToast('Backup salvo na nuvem!');
       } catch (e) {
-        showToast('Não foi possível salvar na nuvem agora.');
+        showToast('Erro ao salvar na nuvem: verifique as regras do Firestore.');
       }
     });
 
     document.getElementById('btn-firebase-pull').addEventListener('click', async () => {
-      const projectId = state.firebaseProjectId || 'devocional-eb9e6';
+      if (!fbDb || !fbAuth || !fbAuth.currentUser) {
+        showToast('Entre na sua conta primeiro em Minha Conta para restaurar.');
+        return;
+      }
       try {
-        const docId = encodeURIComponent(state.currentUser?.uid || state.syncKey);
-        const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/backups/${docId}`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        const payload = json?.fields?.payload?.stringValue;
-        if (!payload) throw new Error('Vazio');
-        const restored = await decryptBackup(payload, state.syncKey);
-        state = { ...defaultState(), ...restored, firebaseProjectId: projectId };
+        const uid = fbAuth.currentUser.uid;
+        const doc = await fbDb.collection('backups').doc(uid).get();
+        if (!doc.exists || !doc.data()?.data) {
+          showToast('Nenhum backup encontrado na nuvem para esta conta.');
+          return;
+        }
+        const restored = JSON.parse(doc.data().data);
+        state = { ...defaultState(), ...restored, currentUser: state.currentUser };
         saveState();
         initAll();
         renderBackupModalMeta();
         showToast('Progresso restaurado da nuvem!');
       } catch (e) {
-        showToast('Nenhum backup encontrado na nuvem ainda.');
+        showToast('Erro ao restaurar da nuvem.');
       }
     });
 
