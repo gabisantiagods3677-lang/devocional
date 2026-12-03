@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#6F8268" />
   <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <title>Luz Diária — Checks, Anotações & Leitura Bíblica (PWA)</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
@@ -577,7 +578,10 @@
         </details>
       </div>
 
-      <div class="flex justify-end">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <button id="btn-install-pwa" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-sand-100 dark:bg-stone-800 border border-sand-200 dark:border-stone-700 hover:bg-sand-200 dark:hover:bg-stone-700 transition-colors flex items-center gap-1.5">
+          <i data-lucide="smartphone" class="w-3.5 h-3.5 text-olive-600"></i> Instalar no celular
+        </button>
         <button id="btn-reset-app" class="px-3 py-1.5 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30">
           Zerar progresso local
         </button>
@@ -1751,6 +1755,20 @@ service cloud.firestore {
     }
 
     if (fbAuth) {
+      fbAuth.getRedirectResult().then((result) => {
+        if (result && result.user) {
+          state.currentUser = { email: result.user.email, uid: result.user.uid };
+          updatePresenceInFirestore(result.user, true);
+          saveState();
+          renderAuthPresenceUI();
+          showToast('Conectado com Google!');
+        }
+      }).catch((err) => {
+        if (err?.code === 'auth/operation-not-allowed') {
+          showToast('Ative o provedor Google no Firebase Console.');
+        }
+      });
+
       fbAuth.onAuthStateChanged((user) => {
         if (user) {
           state.currentUser = { email: user.email, uid: user.uid };
@@ -1796,8 +1814,13 @@ service cloud.firestore {
         showToast('Abra no site publicado (GitHub Pages) para entrar com Google.');
         return;
       }
+      const provider = new window.firebase.auth.GoogleAuthProvider();
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       try {
-        const provider = new window.firebase.auth.GoogleAuthProvider();
+        if (isMobile) {
+          await fbAuth.signInWithRedirect(provider);
+          return;
+        }
         const result = await fbAuth.signInWithPopup(provider);
         const user = result.user;
         state.currentUser = { email: user.email, uid: user.uid };
@@ -1806,9 +1829,15 @@ service cloud.firestore {
         renderAuthPresenceUI();
         showToast('Conectado com Google!');
       } catch (err) {
+        if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
+          await fbAuth.signInWithRedirect(provider).catch(() => {});
+          return;
+        }
         const msg = err?.code === 'auth/operation-not-allowed'
           ? 'Ative o provedor Google em Authentication → Sign-in method no Firebase.'
-          : (err?.message || 'Não foi possível entrar com Google.');
+          : (err?.code === 'auth/unauthorized-domain'
+            ? 'Domínio não autorizado no Firebase Authentication.'
+            : (err?.message || 'Não foi possível entrar com Google.'));
         showToast(msg);
       }
     });
@@ -2313,6 +2342,28 @@ service cloud.firestore {
         showToast('Backup restaurado do Google Drive!');
       } catch (err) {
         showToast('Google Drive: ' + err.message);
+      }
+    });
+
+
+    let deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    document.getElementById('btn-install-pwa').addEventListener('click', async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        return;
+      }
+      const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      if (isIOS) {
+        showToast('No Safari: toque em Compartilhar (↑) e depois em "Adicionar à Tela de Início".');
+      } else {
+        showToast('No Chrome: abra o menu (⋮) no topo e toque em "Instalar aplicativo".');
       }
     });
 
